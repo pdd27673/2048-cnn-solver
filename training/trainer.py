@@ -38,7 +38,7 @@ import tensorflow as tf
 from tensorflow import keras
 import random
 import os
-from collections import deque, namedtuple
+from collections import Counter, deque, namedtuple
 from typing import List, Tuple, Dict, Optional
 
 from game_engine import Game2048Engine, encode_boards_for_cnn
@@ -412,7 +412,8 @@ class CNNTrainer:
                 runs) instead of the full lookahead
 
         Returns:
-            Dict with mean/median score and mean max tile
+            Dict with mean/median score, mean max tile, best game, and the
+            distribution of max tiles reached
         """
         scores, max_tiles = [], []
 
@@ -445,6 +446,9 @@ class CNNTrainer:
             'mean_max_tile': float(np.mean(max_tiles)),
             'best_score': int(np.max(scores)),
             'best_max_tile': int(np.max(max_tiles)),
+            # How often each tile was the best on the board - more telling than
+            # the mean, which hides whether 512s are routine or a fluke.
+            'tile_distribution': dict(sorted(Counter(max_tiles).items())),
         }
 
     # ------------------------------------------------------------------
