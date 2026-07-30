@@ -46,12 +46,54 @@ source venv/bin/activate
 
 ### Train a Model
 ```bash
-# Basic training
-python train_cnn.py --episodes 1000
+# Quick check that everything runs (a couple of minutes, learns nothing)
+python train_cnn.py --episodes 20 --eval-interval 10 --eval-games 5
 
-# Training with custom parameters
+# A real run
+python train_cnn.py --episodes 5000
+
+# Custom parameters
 python train_cnn.py --episodes 2000 --batch-size 64 --save-interval 100
 ```
+
+Checkpoints land in `models/` every `--save-interval` episodes, and
+`--resume models/2048_cnn_model_episode_500.keras` picks up from one.
+
+#### Reading the output
+
+```
+Episode 300: Score: 3184.0, MaxTile: 268, Epsilon: 0.1200, Loss: 0.3120, Steps: 62210, Time: 6.30s
+  [eval @ 300] mean score 4102 (random 1079), mean max tile 305, best tile 512
+```
+
+`Score` is self-play, which includes exploration noise and understates the
+agent early on. The line that matters is `[eval @ N]`: greedy games with no
+exploration, printed next to the random-play baseline (mean score **1079**,
+mean max tile **105**, measured over 300 games). If the eval score is not
+pulling away from 1079, training is not working.
+
+At the end of the run both players are scored:
+
+```
+Final evaluation:
+  lookahead   : mean score ..., mean max tile ...
+  policy head : mean score ..., mean max tile ...   <- what the browser plays
+  random      : mean score 1079, mean max tile 105
+```
+
+The lookahead player is the trained agent; the policy head is the distilled
+single-forward-pass version the browser runs. Expect the policy head to trail
+the lookahead somewhat - that gap is the cost of not searching in the browser.
+
+#### How long it takes
+
+Roughly 4-8 seconds per episode on a modern CPU (episodes get longer as the
+agent improves), and about 5x faster on a T4 GPU. So ~1000 episodes is an hour
+or two on CPU, overnight for 5000+. Progress is visible well before
+convergence: the eval score should clear the random baseline within a few
+hundred episodes.
+
+Training is checkpointed, so stopping and resuming later is fine.
 
 ### Convert Model for Web Deployment
 ```bash
@@ -80,13 +122,47 @@ python test_training.py      # Training pipeline validation
 python test_memory.py        # Memory leak detection
 ```
 
+## How the training works
+
+The agent learns by **afterstate TD(0)**, the standard formulation for 2048.
+
+A move has two halves: the player slides and merges (fully deterministic), then
+the game drops a random tile. The board in between is the *afterstate*, and it
+is the only part of the transition the agent controls. Valuing afterstates
+instead of states keeps the spawn randomness out of the value estimate.
+
+- **Acting**: play `argmax over legal a of [ reward(s, a) + γ·V(afterstate(s, a)) ]`
+  — one ply of lookahead over the four moves, scored by the value head.
+- **Learning**: `V(s'ₜ) ← max over a of [ reward(sₜ₊₁, a) + γ·V(afterstate(sₜ₊₁, a)) ]`,
+  computed with a target network, and zero when the game has ended.
+- **Policy head**: trained to reproduce the move the lookahead chose.
+
+That last part matters for deployment. The browser runs a single forward pass
+and reads the policy head — it cannot afford the four-way lookahead — so the
+policy head is a distilled copy of the search player. Both are reported
+separately at the end of training.
+
+Rewards are merge scores divided by `--reward-scale` (1000 by default), which
+keeps the value function around O(1).
+
+### What this replaced
+
+The original loop selected moves with `argmax` over the policy head, and trained
+that head with plain cross-entropy against the action it had just taken. Reward
+only entered the *value* head's loss, and the value head was never consulted
+when picking a move. No reward signal could reach action selection, so the
+policy just reinforced its own past choices. Measured over 120 episodes with
+exploration annealed to 0.05, it scored **858** against the random baseline's
+**1079** — training made it worse than random, and more episodes would not have
+helped.
+
 ## Files
 
-- `train_cnn.py` - Main training script
+- `train_cnn.py` - Training CLI: run loop, evaluation, checkpoints, plots
+- `trainer.py` - CNNTrainer: the learning algorithm and replay buffer
 - `convert_to_tfjs.py` - Model conversion for web deployment
-- `trainer.py` - CNN trainer class implementation
-- `model.py` - CNN model architecture
-- `game_engine.py` - 2048 game logic for training
+- `model.py` - CNN model architecture (and the Keras 2 export copy)
+- `game_engine.py` - 2048 game logic, afterstates, and board encoding
 - `requirements.txt` - Python dependencies
 - `test_*.py` - Unit and integration tests
 

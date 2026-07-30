@@ -110,7 +110,9 @@ def test_training_step():
         next_states = np.random.rand(batch_size, 4, 4, 16).astype(np.float32)
         dones = np.random.choice([True, False], size=batch_size)
         
-        # Define training step (simplified version of the main code)
+        # Gradient-flow smoke test: checks that both heads produce usable
+        # gradients. The real update rule lives in trainer.py and is covered
+        # by test_trainer.py.
         @tf.function
         def test_train_step(states, actions, rewards, next_states, dones):
             with tf.GradientTape() as tape:
@@ -159,7 +161,7 @@ def test_training_step():
             next_states_tensor, dones_tensor
         )
         
-        print(f"✅ Training step successful!")
+        print("✅ Training step successful!")
         print(f"   Total loss: {float(total_loss.numpy()):.4f}")
         print(f"   Value loss: {float(value_loss.numpy()):.4f}")
         print(f"   Policy loss: {float(policy_loss.numpy()):.4f}")
@@ -184,7 +186,7 @@ def test_model_prediction():
         # Get prediction
         value, policy = model(state, training=False)
         
-        print(f"✅ Model prediction successful!")
+        print("✅ Model prediction successful!")
         print(f"   Value shape: {value.shape}")
         print(f"   Policy shape: {policy.shape}")
         print(f"   Value: {float(value[0][0]):.4f}")

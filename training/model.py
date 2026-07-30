@@ -16,7 +16,6 @@ without importing the defining class. Keeping the graph functional is what makes
 import tensorflow as tf
 from tensorflow import keras
 from tensorflow.keras import layers
-import numpy as np
 
 
 # Board encoding constants, shared with game_engine.encode_board_for_cnn and

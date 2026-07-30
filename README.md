@@ -65,12 +65,17 @@ cd ..
 cd training
 source venv/bin/activate
 
-# Quick test (10 episodes, ~1 minute)
-python train_cnn.py --episodes=10
+# Quick check that the pipeline runs (learns nothing)
+python train_cnn.py --episodes=20 --eval-interval=10 --eval-games=5
 
-# Full training (5000 episodes, ~4 hours on CPU, ~1 hour on GPU)
+# Full training
 python train_cnn.py --episodes=5000 --batch-size=128 --memory-size=50000
 ```
+
+Watch the `[eval @ N]` lines: they play greedy games with no exploration and
+print the result next to the random-play baseline (mean score **1079**). That
+number climbing is what "training is working" looks like. Checkpoints are
+written to `models/` and `--resume` continues from one.
 
 ### 3. Convert Model for Browser
 ```bash
@@ -100,10 +105,17 @@ npm run dev
 
 ### Training Process
 1. **Self-Play Episodes**: AI plays thousands of games against itself
-2. **Experience Replay**: Stores game states, actions, and rewards in memory buffer
-3. **Q-Learning**: Updates model using temporal difference learning
-4. **Epsilon-Greedy**: Balances exploration vs exploitation during training
-5. **Target Network**: Stabilizes training with periodic weight updates
+2. **Afterstate TD Learning**: The value head is trained on *afterstates* — the
+   board after the slide but before the random tile spawn — which keeps the
+   spawn randomness out of the value estimate
+3. **One-Ply Lookahead**: Moves are chosen by `argmax [reward + γ·V(afterstate)]`
+4. **Policy Distillation**: The policy head learns to reproduce the lookahead's
+   choice, so the browser can play with a single forward pass
+5. **Experience Replay + Target Network**: Stabilize the value updates
+6. **Epsilon-Greedy**: Balances exploration vs exploitation during training
+
+See `training/README.md` for the update rules and how to read the training
+output.
 
 ### Performance Metrics
 - **Training Time**: 4-6 hours for 5000 episodes (CPU), 1-2 hours (GPU)

@@ -51,10 +51,10 @@ def test_memory_leak():
     try:
         # Initialize trainer with smaller memory for testing
         trainer = CNNTrainer(
-            lr=0.001,
+            learning_rate=0.001,
             batch_size=32,  # Smaller batch for testing
             memory_size=1000,  # Much smaller memory for testing
-            colab_mode=False
+            learning_starts=64,
         )
         print("✅ Trainer initialized successfully")
     except Exception as e:
@@ -71,19 +71,11 @@ def test_memory_leak():
         for episode in range(50):  # Reduced from 100 for faster testing
             # Run episode with error handling
             try:
-                result = trainer.self_play_episode(max_moves=50)  # Shorter games for testing
-                
-                # Handle different return formats
-                if isinstance(result, tuple) and len(result) >= 3:
-                    score, max_tile, length = result[0], result[1], result[2]
-                    confidence = result[3] if len(result) > 3 else 0.0
-                else:
-                    print(f"Warning: Unexpected return format from self_play_episode: {result}")
-                    score, max_tile, length, confidence = 0, 0, 0, 0.0
-                
+                # Shorter games for testing
+                score, _max_tile, _length = trainer.self_play_episode(max_moves=50)
             except Exception as e:
                 print(f"Warning: Episode {episode} failed: {e}")
-                score, max_tile, length, confidence = 0, 0, 0, 0.0
+                score = 0
             
             # Check memory every N episodes
             if episode % episodes_per_check == 0:
@@ -104,7 +96,7 @@ def test_memory_leak():
                     if memory_increase > 100:
                         print(f"⚠️  Potential memory leak: +{memory_increase:.1f} MB")
         
-        print(f"\n📊 Memory Analysis:")
+        print("\n📊 Memory Analysis:")
         print(f"   Start: {memory_readings[0]:.1f} MB")
         print(f"   End:   {memory_readings[-1]:.1f} MB")
         print(f"   Increase: {memory_readings[-1] - memory_readings[0]:.1f} MB")
@@ -165,18 +157,18 @@ def test_replay_memory():
     print("\n🧪 Testing replay memory...")
     
     try:
-        trainer = CNNTrainer(memory_size=1000, colab_mode=False)
+        trainer = CNNTrainer(memory_size=1000)
         initial_memory = get_memory_usage()
-        
+
         # Fill replay memory
         for i in range(1500):  # More than memory_size
-            state = np.random.rand(4, 4, 16).astype(np.float32)
-            action = np.random.randint(0, 4)
-            reward = np.random.rand()
-            next_state = np.random.rand(4, 4, 16).astype(np.float32)
+            board = np.random.choice([0, 2, 4, 8, 16], size=(4, 4)).astype(np.int32)
+            afterstate = np.random.choice([0, 2, 4, 8, 16], size=(4, 4)).astype(np.int32)
+            next_state = np.random.choice([0, 2, 4, 8, 16], size=(4, 4)).astype(np.int32)
+            greedy_action = np.random.randint(0, 4)
             done = np.random.choice([True, False])
-            
-            trainer.store_experience(state, action, reward, next_state, done)
+
+            trainer.store_experience(board, afterstate, next_state, greedy_action, done)
         
         final_memory = get_memory_usage()
         memory_used = final_memory - initial_memory
@@ -186,7 +178,7 @@ def test_replay_memory():
         
         # Check if buffer respects max size
         if len(trainer.memory) <= trainer.memory_size:
-            print(f"✅ Replay memory bounded correctly")
+            print("✅ Replay memory bounded correctly")
             return True
         else:
             print(f"❌ Replay memory exceeded limit: {len(trainer.memory)} > {trainer.memory_size}")

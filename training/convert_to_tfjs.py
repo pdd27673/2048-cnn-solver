@@ -15,7 +15,6 @@ import sys
 import json
 import argparse
 import shutil
-from pathlib import Path
 
 import numpy as np
 import tensorflow as tf
@@ -37,7 +36,7 @@ def convert_model_to_tfjs(model_path, output_dir, quantize=True):
 
         # Load the trained Keras model
         model = tf.keras.models.load_model(model_path)
-        print(f"Model loaded successfully. Architecture:")
+        print("Model loaded successfully. Architecture:")
         model.summary()
 
         # tfjs-layers cannot read Keras 3 topology, so convert a Keras 2 copy of
@@ -49,7 +48,7 @@ def convert_model_to_tfjs(model_path, output_dir, quantize=True):
         # Create output directory if it doesn't exist
         os.makedirs(output_dir, exist_ok=True)
 
-        print(f"Converting model to TensorFlow.js format...")
+        print("Converting model to TensorFlow.js format...")
         print(f"Output directory: {output_dir}")
 
         # Convert model with optional quantization
@@ -150,7 +149,7 @@ def validate_conversion(output_dir, original_model):
             weight_path = os.path.join(output_dir, weight_file)
             total_size += os.path.getsize(weight_path)
         
-        print(f"✅ Model validation successful!")
+        print("✅ Model validation successful!")
         print(f"📊 Model files: {len(weight_files) + 1} files")
         print(f"📦 Total size: {total_size / (1024*1024):.2f} MB")
         

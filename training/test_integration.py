@@ -6,7 +6,7 @@ This tests the complete pipeline from game state to CNN prediction.
 import numpy as np
 import tensorflow as tf
 from game_engine import Game2048Engine, encode_board_for_cnn
-from model import Game2048CNN, create_model, compile_model
+from model import create_model, compile_model
 
 
 def test_game_to_cnn_pipeline():
