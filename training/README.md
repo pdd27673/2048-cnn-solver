@@ -152,10 +152,17 @@ instead of states keeps the spawn randomness out of the value estimate.
   computed with a target network, and zero when the game has ended.
 - **Policy head**: trained to reproduce the move the lookahead chose.
 
-That last part matters for deployment. The browser runs a single forward pass
-and reads the policy head — it cannot afford the four-way lookahead — so the
-policy head is a distilled copy of the search player. Both are reported
-separately at the end of training.
+The browser runs the same lookahead — it has the game engine and the value
+head, and the four afterstates go through the network in one batched call, so
+the search is essentially free. The policy head is a distilled fallback for a
+single-forward-pass player; both are scored separately at the end of training,
+and on a measured checkpoint the policy head gave up about 17% of the score
+(1242 vs 1489 over 60 games), which is why the browser searches.
+
+`convert_to_tfjs.py` embeds `gamma` and `reward_scale` in the exported model's
+metadata so the browser scores afterstates exactly the way training did. If you
+train with non-default values, pass the same ones to the converter
+(`--gamma`, `--reward-scale`).
 
 Rewards are merge scores divided by `--reward-scale` (1000 by default), which
 keeps the value function around O(1).

@@ -21,8 +21,10 @@ import tensorflow as tf
 import tensorflowjs as tfjs
 
 from model import build_export_model
+from trainer import DEFAULT_GAMMA, DEFAULT_REWARD_SCALE
 
-def convert_model_to_tfjs(model_path, output_dir, quantize=True):
+def convert_model_to_tfjs(model_path, output_dir, quantize=True,
+                          gamma=None, reward_scale=None):
     """
     Convert a trained Keras model to TensorFlow.js format
 
@@ -30,6 +32,8 @@ def convert_model_to_tfjs(model_path, output_dir, quantize=True):
         model_path (str): Path to the trained Keras model (.keras, .h5 or SavedModel)
         output_dir (str): Output directory for TensorFlow.js model files
         quantize (bool): Whether to quantize the model for smaller size
+        gamma (float): Discount factor the model was trained with
+        reward_scale (float): Reward divisor the model was trained with
     """
     try:
         print(f"Loading model from: {model_path}")
@@ -51,16 +55,32 @@ def convert_model_to_tfjs(model_path, output_dir, quantize=True):
         print("Converting model to TensorFlow.js format...")
         print(f"Output directory: {output_dir}")
 
+        # The browser picks moves the same way training did, by scoring
+        # afterstates with `reward / reward_scale + gamma * V`. Ship the values
+        # the model was trained with so the frontend does not have to guess.
+        gamma = DEFAULT_GAMMA if gamma is None else gamma
+        reward_scale = DEFAULT_REWARD_SCALE if reward_scale is None else reward_scale
+        metadata = {
+            'training_config': {
+                'gamma': float(gamma),
+                'reward_scale': float(reward_scale),
+            }
+        }
+        print(f"Embedding training config: gamma={gamma}, reward_scale={reward_scale}")
+
         # Convert model with optional quantization
         if quantize:
             print("Applying 8-bit quantization for smaller model size...")
             tfjs.converters.save_keras_model(
                 export_model,
                 output_dir,
-                quantization_dtype_map={'uint8': '*'}
+                quantization_dtype_map={'uint8': '*'},
+                metadata=metadata
             )
         else:
-            tfjs.converters.save_keras_model(export_model, output_dir)
+            tfjs.converters.save_keras_model(
+                export_model, output_dir, metadata=metadata
+            )
 
         # Validate the conversion
         validate_conversion(output_dir, model)
@@ -276,6 +296,10 @@ Examples:
                        help="Path to trained Keras model (.h5 or SavedModel directory)")
     parser.add_argument("--output", "-o", default="./tfjs_model", 
                        help="Output directory for TensorFlow.js model (default: ./tfjs_model)")
+    parser.add_argument("--gamma", type=float, default=DEFAULT_GAMMA,
+                       help=f"Discount factor the model was trained with (default: {DEFAULT_GAMMA})")
+    parser.add_argument("--reward-scale", type=float, default=DEFAULT_REWARD_SCALE,
+                       help=f"Reward divisor the model was trained with (default: {DEFAULT_REWARD_SCALE})")
     parser.add_argument("--quantize", action="store_true", 
                        help="Apply 8-bit quantization for smaller model size (~75%% reduction)")
     parser.add_argument("--copy-to-frontend", action="store_true", 
@@ -304,7 +328,8 @@ Examples:
         sys.exit(1)
     
     # Convert model
-    success = convert_model_to_tfjs(args.model, args.output, args.quantize)
+    success = convert_model_to_tfjs(args.model, args.output, args.quantize,
+                                    gamma=args.gamma, reward_scale=args.reward_scale)
     
     if not success:
         print("❌ Conversion failed!")

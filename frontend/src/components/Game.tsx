@@ -13,7 +13,7 @@ import { DIRECTION_NAMES, type Direction } from '../lib/types';
 interface GameStats {
   movesPlayed: number;
   maxTile: number;
-  aiAccuracy: number;
+  avgConfidence: number;
   totalGames: number;
 }
 
@@ -38,7 +38,7 @@ export default function Game() {
   const [stats, setStats] = useState<GameStats>({
     movesPlayed: 0,
     maxTile: 2,
-    aiAccuracy: 0,
+    avgConfidence: 0,
     totalGames: 0
   });
 
@@ -48,8 +48,8 @@ export default function Game() {
     lastPrediction: null
   });
 
-  // Running tally behind the "AI accuracy" stat: the share of AI moves the
-  // player it is driving was actually confident about.
+  // Running tally behind the confidence stat: how strongly the move search
+  // preferred the move it played, averaged over the game.
   const confidenceRef = useRef({ total: 0, count: 0 });
 
   const updateGameState = useCallback(() => {
@@ -120,7 +120,7 @@ export default function Game() {
       ...prev,
       totalGames: prev.totalGames + 1,
       movesPlayed: 0,
-      aiAccuracy: 0
+      avgConfidence: 0
     }));
   }, [updateGameState]);
 
@@ -235,7 +235,7 @@ export default function Game() {
         setStats(prev => ({
           ...prev,
           movesPlayed: prev.movesPlayed + 1,
-          aiAccuracy: (total / count) * 100
+          avgConfidence: (total / count) * 100
         }));
       } catch (error) {
         console.error('❌ AI move failed:', error);

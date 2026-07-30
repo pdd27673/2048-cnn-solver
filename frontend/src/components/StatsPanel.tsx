@@ -1,7 +1,7 @@
 interface GameStats {
   movesPlayed: number;
   maxTile: number;
-  aiAccuracy: number;
+  avgConfidence: number;
   totalGames: number;
 }
 
@@ -26,8 +26,8 @@ export default function StatsPanel({ stats }: StatsPanelProps) {
         </div>
         
         <div className="flex justify-between">
-          <span className="text-gray-300">AI Accuracy</span>
-          <span className="font-mono">{stats.aiAccuracy.toFixed(1)}%</span>
+          <span className="text-gray-300">Avg Confidence</span>
+          <span className="font-mono">{stats.avgConfidence.toFixed(1)}%</span>
         </div>
         
         <div className="flex justify-between">
@@ -35,16 +35,16 @@ export default function StatsPanel({ stats }: StatsPanelProps) {
           <span className="font-mono">{stats.totalGames}</span>
         </div>
         
-        {/* Progress Bar for AI Accuracy */}
+        {/* How decisive the AI has been, averaged over its moves */}
         <div className="pt-2">
           <div className="flex justify-between text-sm mb-1">
-            <span className="text-gray-400">AI Performance</span>
-            <span className="text-gray-400">{stats.aiAccuracy.toFixed(1)}%</span>
+            <span className="text-gray-400">Decisiveness</span>
+            <span className="text-gray-400">{stats.avgConfidence.toFixed(1)}%</span>
           </div>
           <div className="w-full bg-gray-700 rounded-full h-2">
             <div 
               className="bg-blue-500 h-2 rounded-full transition-all duration-300"
-              style={{ width: `${Math.min(stats.aiAccuracy, 100)}%` }}
+              style={{ width: `${Math.min(stats.avgConfidence, 100)}%` }}
             />
           </div>
         </div>

@@ -110,7 +110,8 @@ npm run dev
    spawn randomness out of the value estimate
 3. **One-Ply Lookahead**: Moves are chosen by `argmax [reward + γ·V(afterstate)]`
 4. **Policy Distillation**: The policy head learns to reproduce the lookahead's
-   choice, so the browser can play with a single forward pass
+   choice, as a single-forward-pass fallback (the browser runs the full
+   lookahead — all four afterstates go through the network in one batched call)
 5. **Experience Replay + Target Network**: Stabilize the value updates
 6. **Epsilon-Greedy**: Balances exploration vs exploitation during training
 
@@ -121,7 +122,9 @@ output.
 - **Training Time**: 4-6 hours for 5000 episodes (CPU), 1-2 hours (GPU)
 - **Memory Usage**: Optimized with automatic cleanup, ~500MB peak
 - **Game Performance**: Consistently reaches 512+ tiles, often 1024+
-- **Browser Speed**: 50-100ms per move prediction
+- **Browser Speed**: one batched forward pass per move (up to four
+  afterstates), fast enough that the AI speed slider, not inference, sets the
+  pace
 
 ## 🎮 Frontend Features
 
@@ -133,7 +136,7 @@ output.
 
 ### Technical Implementation
 - **TensorFlow.js Integration**: Model loads and runs entirely in browser
-- **Real-time Inference**: Sub-100ms move predictions
+- **Real-time Inference**: One batched forward pass per move
 - **Responsive Design**: Works on desktop, tablet, and mobile
 - **Performance Monitoring**: FPS tracking and prediction timing
 
@@ -252,7 +255,7 @@ The frontend can be deployed to any platform supporting Next.js:
 | Training Time (5000 episodes) | ~4 hours | ~1 hour |
 | Memory Usage | ~500MB peak | ~2GB peak |
 | Model Size | 30MB (.keras) | 10MB (.tfjs), 2.5MB with `--quantize` |
-| Browser Inference | 50-100ms | 50-100ms |
+| Browser Inference | one batched forward pass per move (WebGL-backed browsers are far quicker than a CPU fallback) |
 
 ## 🤝 Contributing
 

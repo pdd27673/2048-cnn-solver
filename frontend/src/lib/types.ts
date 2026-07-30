@@ -41,7 +41,7 @@ export interface MoveScore {
 export interface GameStats {
   movesPlayed: number;
   maxTile: number;
-  aiAccuracy: number;
+  avgConfidence: number;
   totalGames: number;
   averageScore: number;
   bestScore: number;

@@ -45,6 +45,13 @@ from game_engine import Game2048Engine, encode_boards_for_cnn
 from model import create_model, compile_model
 
 
+# Defaults shared with the converter and, through the exported model metadata,
+# with the browser. Move selection scores afterstates with
+# `reward / reward_scale + gamma * V`, so all three have to agree.
+DEFAULT_GAMMA = 0.99
+DEFAULT_REWARD_SCALE = 1000.0
+
+
 # One self-play transition. Boards are kept as raw 4x4 integer grids and encoded
 # in batches at training time: a one-hot 4x4x16 float32 tensor is 16x larger than
 # the board it came from, and the replay buffer holds tens of thousands of them.
@@ -64,14 +71,14 @@ class CNNTrainer:
         learning_rate: float = 0.001,
         batch_size: int = 128,
         memory_size: int = 50000,
-        gamma: float = 0.99,
+        gamma: float = DEFAULT_GAMMA,
         epsilon_start: float = 1.0,
         epsilon_final: float = 0.05,
         epsilon_decay_steps: int = 100000,
         target_update: int = 1000,
         train_every: int = 8,
         learning_starts: int = 2000,
-        reward_scale: float = 1000.0,
+        reward_scale: float = DEFAULT_REWARD_SCALE,
         policy_loss_weight: float = 1.0,
     ):
         """
