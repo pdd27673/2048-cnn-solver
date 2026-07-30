@@ -28,6 +28,10 @@ pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
+Needs **Python 3.9-3.12** — TensorFlow 2.18 publishes no wheels for 3.13+.
+The versions in `requirements.txt` are pinned deliberately; see the comment at
+the top of that file before bumping any of them.
+
 ### 3. Verify Installation
 ```bash
 # Check TensorFlow
@@ -95,6 +99,17 @@ hundred episodes.
 
 Training is checkpointed, so stopping and resuming later is fine.
 
+### Evaluate a Checkpoint
+
+```bash
+python evaluate_model.py --model models/2048_cnn_model_final.keras --games 100
+```
+
+Plays greedy games with the lookahead agent, with the distilled policy head
+(what the browser runs), and with uniformly random moves, and prints the max
+tile distribution for each. Use this rather than the self-play score to judge
+whether a checkpoint is any good.
+
 ### Convert Model for Web Deployment
 ```bash
 # Convert trained model to TensorFlow.js format and drop it into the frontend
@@ -160,6 +175,7 @@ helped.
 
 - `train_cnn.py` - Training CLI: run loop, evaluation, checkpoints, plots
 - `trainer.py` - CNNTrainer: the learning algorithm and replay buffer
+- `evaluate_model.py` - Score a checkpoint against the random baseline
 - `convert_to_tfjs.py` - Model conversion for web deployment
 - `model.py` - CNN model architecture (and the Keras 2 export copy)
 - `game_engine.py` - 2048 game logic, afterstates, and board encoding

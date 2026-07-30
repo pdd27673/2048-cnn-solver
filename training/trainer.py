@@ -37,7 +37,6 @@ import numpy as np
 import tensorflow as tf
 from tensorflow import keras
 import random
-import json
 import os
 from collections import deque, namedtuple
 from typing import List, Tuple, Dict, Optional
@@ -142,16 +141,6 @@ class CNNTrainer:
         # Scratch engine used for afterstate enumeration, so target computation
         # does not allocate an engine per sample.
         self._scratch = Game2048Engine()
-
-        # Training statistics
-        self.training_stats = {
-            'episodes': 0,
-            'total_games': 0,
-            'avg_score': 0.0,
-            'avg_max_tile': 0.0,
-            'loss_history': [],
-            'epsilon_history': []
-        }
 
     # ------------------------------------------------------------------
     # Exploration schedule
@@ -462,28 +451,13 @@ class CNNTrainer:
     # Persistence
     # ------------------------------------------------------------------
 
-    @staticmethod
-    def _stats_path_for(filepath: str) -> str:
-        """
-        Derive the training-stats path from a model path.
-
-        Stripping the extension rather than replacing a hard-coded '.h5' keeps
-        the stats file from landing on top of the model itself when the model is
-        saved in any other format (str.replace is a no-op on a '.keras' path,
-        which used to overwrite the freshly saved weights with JSON).
-        """
-        return os.path.splitext(filepath)[0] + '_stats.json'
-
     def save_model(self, filepath: str) -> None:
-        """Save the trained model."""
+        """Save the trained model. Run statistics are owned by train_cnn.py."""
         directory = os.path.dirname(filepath)
         if directory:
             os.makedirs(directory, exist_ok=True)
 
         self.model.save(filepath)
-
-        with open(self._stats_path_for(filepath), 'w') as f:
-            json.dump(self.training_stats, f, indent=2)
 
     def load_model(self, filepath: str) -> bool:
         """Load a trained model and resync the target network."""
@@ -495,11 +469,6 @@ class CNNTrainer:
         except Exception as error:
             print(f"Error loading model: {error}")
             return False
-
-        stats_path = self._stats_path_for(filepath)
-        if os.path.exists(stats_path):
-            with open(stats_path, 'r') as f:
-                self.training_stats = json.load(f)
 
         print(f"Model loaded from {filepath}")
         return True
