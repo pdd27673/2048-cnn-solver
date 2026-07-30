@@ -218,16 +218,71 @@ python test_game_engine.py  # Game logic verification
 
 ## 🚀 Deployment
 
-### Frontend Deployment
-The frontend can be deployed to any platform supporting Next.js:
-- **Vercel** (recommended): Zero-config deployment
-- **Netlify**: Static site generation support
-- **AWS/GCP/Azure**: Full server deployment options
+The app is entirely client-side — no server code, no API routes, no environment
+variables, no secrets. Any static host will do, and the trained model runs in
+the visitor's browser.
 
-### Model Serving
-- **Client-Side**: TensorFlow.js runs entirely in browser
-- **Edge Computing**: Deploy to CDN for global distribution
-- **No Backend Required**: Complete frontend-only architecture
+### ⚠️ Ship the model, or you ship the fallback
+
+`frontend/public/model/` is git-ignored, so **a deploy straight from Git
+contains no model** and the site quietly falls back to the built-in heuristic
+player. Nothing errors; the AI is just not your CNN. Commit the model
+deliberately when you are ready to publish:
+
+```bash
+cd training
+python convert_to_tfjs.py --model models/2048_cnn_model_final.keras \
+    --precision float16 --copy-to-frontend
+
+cd ..
+git add -f frontend/public/model      # -f overrides the ignore, once
+git commit -m "Add trained model for deployment"
+```
+
+Once tracked, the ignore no longer applies, so later updates are a plain
+`git add`. The ignore stays in place so half-trained dev models don't get
+committed by accident.
+
+**Which precision?** Measured by replaying real positions and comparing the
+move chosen against the full-precision model:
+
+| `--precision` | Size | Agreement with float32 |
+|---|---|---|
+| `float32` (default) | ~10 MB | exact |
+| `float16` | ~5 MB | 33/33 — recommended for hosting |
+| `uint8` | ~2.5 MB | 32/33 — changes roughly 1 move in 30 |
+
+### Vercel (simplest)
+
+Import the repo, set the **root directory to `frontend`**, and deploy. Next.js
+is detected automatically; there is nothing else to configure.
+
+### GitHub Pages / any static host
+
+```bash
+cd frontend
+NEXT_STATIC_EXPORT=1 npm run build     # writes ./out
+```
+
+Publish `out/`. For a **project site** (`username.github.io/repo-name`) the app
+lives in a subdirectory, so build with the base path set — the model loader
+reads the same variable, so its URL is prefixed too:
+
+```bash
+NEXT_STATIC_EXPORT=1 NEXT_PUBLIC_BASE_PATH=/your-repo-name npm run build
+```
+
+A user/organisation site (`username.github.io`) or a custom domain serves from
+the root and needs no base path.
+
+Netlify and Cloudflare Pages work the same way: build command
+`npm run build`, publish directory `.next` (or `out` with
+`NEXT_STATIC_EXPORT=1`), base directory `frontend`.
+
+### Training is not deployed
+
+The Python side is offline tooling. You train, convert, and commit the result —
+nothing in `training/` needs to run on the host.
 
 ## 🔧 Configuration
 

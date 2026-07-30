@@ -23,7 +23,7 @@ import tensorflowjs as tfjs
 from model import build_export_model
 from trainer import DEFAULT_GAMMA, DEFAULT_REWARD_SCALE
 
-def convert_model_to_tfjs(model_path, output_dir, quantize=True,
+def convert_model_to_tfjs(model_path, output_dir, precision='float32',
                           gamma=None, reward_scale=None):
     """
     Convert a trained Keras model to TensorFlow.js format
@@ -31,7 +31,9 @@ def convert_model_to_tfjs(model_path, output_dir, quantize=True,
     Args:
         model_path (str): Path to the trained Keras model (.keras, .h5 or SavedModel)
         output_dir (str): Output directory for TensorFlow.js model files
-        quantize (bool): Whether to quantize the model for smaller size
+        precision (str): Weight precision to store - 'float32' (~10 MB, exact),
+            'float16' (~5 MB, no measurable change in play) or 'uint8'
+            (~2.5 MB, small but real change in play)
         gamma (float): Discount factor the model was trained with
         reward_scale (float): Reward divisor the model was trained with
     """
@@ -68,19 +70,18 @@ def convert_model_to_tfjs(model_path, output_dir, quantize=True,
         }
         print(f"Embedding training config: gamma={gamma}, reward_scale={reward_scale}")
 
-        # Convert model with optional quantization
-        if quantize:
-            print("Applying 8-bit quantization for smaller model size...")
-            tfjs.converters.save_keras_model(
-                export_model,
-                output_dir,
-                quantization_dtype_map={'uint8': '*'},
-                metadata=metadata
-            )
-        else:
-            tfjs.converters.save_keras_model(
-                export_model, output_dir, metadata=metadata
-            )
+        # Convert model at the requested weight precision
+        quantization_dtype_map = (
+            None if precision == 'float32' else {precision: '*'}
+        )
+        if quantization_dtype_map:
+            print(f"Storing weights as {precision} to shrink the download...")
+        tfjs.converters.save_keras_model(
+            export_model,
+            output_dir,
+            quantization_dtype_map=quantization_dtype_map,
+            metadata=metadata
+        )
 
         # Validate the conversion
         validate_conversion(output_dir, model)
@@ -300,8 +301,14 @@ Examples:
                        help=f"Discount factor the model was trained with (default: {DEFAULT_GAMMA})")
     parser.add_argument("--reward-scale", type=float, default=DEFAULT_REWARD_SCALE,
                        help=f"Reward divisor the model was trained with (default: {DEFAULT_REWARD_SCALE})")
-    parser.add_argument("--quantize", action="store_true", 
-                       help="Apply 8-bit quantization for smaller model size (~75%% reduction)")
+    parser.add_argument("--precision", choices=["float32", "float16", "uint8"],
+                       default="float32",
+                       help="Weight precision in the exported model: float32 (~10 MB, "
+                            "exact), float16 (~5 MB, recommended for web hosting), "
+                            "uint8 (~2.5 MB, changes roughly 1 move in 30). "
+                            "Default: float32")
+    parser.add_argument("--quantize", action="store_true",
+                       help="Alias for --precision uint8")
     parser.add_argument("--copy-to-frontend", action="store_true", 
                        help="Copy converted model to frontend/public/model directory")
     parser.add_argument("--frontend-dir", default="../frontend/public/model",
@@ -310,12 +317,15 @@ Examples:
                        help="Enable verbose output")
     
     args = parser.parse_args()
-    
+
+    # --quantize is the older spelling of --precision uint8
+    precision = 'uint8' if args.quantize else args.precision
+
     print("🚀 2048 CNN Model Converter")
     print("=" * 50)
     print(f"📂 Input model: {args.model}")
     print(f"📁 Output directory: {args.output}")
-    print(f"🗜️  Quantization: {'Enabled' if args.quantize else 'Disabled'}")
+    print(f"🗜️  Weight precision: {precision}")
     print(f"📋 Copy to frontend: {'Yes' if args.copy_to_frontend else 'No'}")
     if args.copy_to_frontend:
         print(f"🎯 Frontend directory: {args.frontend_dir}")
@@ -328,7 +338,7 @@ Examples:
         sys.exit(1)
     
     # Convert model
-    success = convert_model_to_tfjs(args.model, args.output, args.quantize,
+    success = convert_model_to_tfjs(args.model, args.output, precision,
                                     gamma=args.gamma, reward_scale=args.reward_scale)
     
     if not success:

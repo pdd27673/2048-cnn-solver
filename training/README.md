@@ -115,8 +115,10 @@ whether a checkpoint is any good.
 # Convert trained model to TensorFlow.js format and drop it into the frontend
 python convert_to_tfjs.py --model models/2048_cnn_model_final.keras --copy-to-frontend
 
-# Add --quantize for an 8-bit model (~4x smaller download, slightly less precise)
-python convert_to_tfjs.py --model models/2048_cnn_model_final.keras --quantize --copy-to-frontend
+# Smaller download for hosting: float16 halves the size with no measurable
+# change in play; uint8 quarters it and changes roughly 1 move in 30.
+python convert_to_tfjs.py --model models/2048_cnn_model_final.keras \
+    --precision float16 --copy-to-frontend
 ```
 
 The converter rebuilds the trained network under `tf_keras` (Keras 2) before

@@ -18,6 +18,16 @@ export type TypeBoard = number[][];
 const DEFAULT_GAMMA = 0.99;
 const DEFAULT_REWARD_SCALE = 1000;
 
+/**
+ * Prefix for static assets, empty unless the app is served from a
+ * subdirectory. Next's `basePath` rewrites its own routes and <Image> URLs but
+ * not strings we hand to fetch, so a project-site deploy (a GitHub Pages URL
+ * like user.github.io/repo) would look for the model at the domain root and
+ * 404. Set NEXT_PUBLIC_BASE_PATH to the same value as basePath in
+ * next.config.ts for those deploys.
+ */
+const BASE_PATH = process.env.NEXT_PUBLIC_BASE_PATH ?? '';
+
 export interface ModelPrediction {
   move: number;          // 0=up, 1=right, 2=down, 3=left
   confidence: number;    // Probability of the selected move (0-1)
@@ -79,10 +89,12 @@ export class CNN2048Model {
   /**
    * Load the TensorFlow.js model from the public directory
    * 
-   * @param modelPath - Path to the model.json file (default: '/model/model.json')
+   * @param modelPath - Path to the model.json file (default: '<basePath>/model/model.json')
    * @returns Promise resolving to load result with success/error information
    */
-  public async loadModel(modelPath: string = '/model/model.json'): Promise<ModelLoadResult> {
+  public async loadModel(
+    modelPath: string = `${BASE_PATH}/model/model.json`
+  ): Promise<ModelLoadResult> {
     this.state = ModelState.LOADING;
     this.errorMessage = null;
 
