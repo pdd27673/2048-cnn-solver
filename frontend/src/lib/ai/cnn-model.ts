@@ -147,7 +147,14 @@ export class CNN2048Model {
 
   /**
    * Encode a 2D board array into a one-hot encoded tensor
-   * 
+   *
+   * The channel layout must match `encode_board_for_cnn` in
+   * training/game_engine.py exactly, or the browser feeds the network an input
+   * distribution it was never trained on:
+   *
+   *   empty cell -> all 16 channels zero
+   *   tile 2^p   -> channel p-1 set to 1  (2 -> ch 0, 4 -> ch 1, ... 65536 -> ch 15)
+   *
    * @param board - 4x4 array of numbers representing the game board
    * @returns Encoded tensor with shape [1, 4, 4, 16] or null if encoding fails
    */
@@ -159,37 +166,70 @@ export class CNN2048Model {
         return null;
       }
 
-      // Convert board values to indices for one-hot encoding
-      // 0 -> 0, 2 -> 1, 4 -> 2, 8 -> 3, 16 -> 4, ..., 2048 -> 11, etc.
-      const indices: number[][] = board.map(row => 
-        row.map(cell => {
-          if (cell === 0) return 0;
-          const logValue = Math.log2(cell);
-          // Ensure we don't exceed our 16 channels (0-15)
-          return Math.min(Math.max(Math.round(logValue), 0), 15);
-        })
-      );
+      // Build the one-hot volume directly: tf.oneHot has no representation for
+      // "no channel set", which is exactly what an empty cell needs.
+      const encoded = new Float32Array(4 * 4 * 16);
 
-      // Create tensor from indices with shape [4, 4]
-      const indicesTensor = tf.tensor2d(indices, [4, 4]);
-      
-      // Convert to one-hot encoding with 16 channels
-      // This creates shape [4, 4, 16]
-      const oneHotTensor = tf.oneHot(indicesTensor, 16);
-      
-      // Add batch dimension to get shape [1, 4, 4, 16]
-      const batchedTensor = tf.expandDims(oneHotTensor, 0) as tf.Tensor4D;
-      
-      // Clean up intermediate tensors to prevent memory leaks
-      indicesTensor.dispose();
-      oneHotTensor.dispose();
-      
-      return batchedTensor;
+      for (let row = 0; row < 4; row++) {
+        for (let col = 0; col < 4; col++) {
+          const cell = board[row][col];
+          if (cell <= 0) continue;
+
+          const power = Math.round(Math.log2(cell));
+          const channel = power - 1;
+          if (channel < 0 || channel >= 16) continue; // outside the trained range
+
+          encoded[(row * 4 + col) * 16 + channel] = 1;
+        }
+      }
+
+      return tf.tensor4d(encoded, [1, 4, 4, 16]);
 
     } catch (error) {
       console.error('❌ Error encoding board:', error);
       return null;
     }
+  }
+
+  /**
+   * Split the model's outputs into policy and value tensors.
+   *
+   * The training model is functional with outputs ordered [value, policy], but
+   * relying on that order makes the frontend silently wrong if the heads are
+   * ever reordered. Resolve by output name where available and fall back to the
+   * shapes, which are unambiguous (4 units for policy, 1 for value).
+   */
+  private splitOutputs(
+    predictions: tf.Tensor[]
+  ): { policyTensor: tf.Tensor; valueTensor: tf.Tensor } {
+    const names = this.model?.outputNames ?? [];
+
+    const policyByName = names.findIndex(name => name.includes('policy'));
+    const valueByName = names.findIndex(name => name.includes('value'));
+
+    if (policyByName !== -1 && valueByName !== -1 && policyByName !== valueByName) {
+      return {
+        policyTensor: predictions[policyByName],
+        valueTensor: predictions[valueByName]
+      };
+    }
+
+    const unitsOf = (tensor: tf.Tensor) => tensor.shape[tensor.shape.length - 1];
+    const policyByShape = predictions.findIndex(tensor => unitsOf(tensor) === 4);
+    const valueByShape = predictions.findIndex(tensor => unitsOf(tensor) === 1);
+
+    if (policyByShape === -1 || valueByShape === -1) {
+      throw new Error(
+        `Could not identify policy/value outputs from shapes: ${predictions
+          .map(tensor => `[${tensor.shape.join(', ')}]`)
+          .join(', ')}`
+      );
+    }
+
+    return {
+      policyTensor: predictions[policyByShape],
+      valueTensor: predictions[valueByShape]
+    };
   }
 
   /**
@@ -214,89 +254,84 @@ export class CNN2048Model {
       throw new Error('Invalid move indices. Moves must be 0-3 (up, right, down, left)');
     }
 
-    try {
-      // Encode the board
-      const encodedBoard = this.encodeBoard(board);
-      if (!encodedBoard) {
-        throw new Error('Failed to encode board');
-      }
+    // Encode the board
+    const encodedBoard = this.encodeBoard(board);
+    if (!encodedBoard) {
+      throw new Error('Failed to encode board');
+    }
 
-      // Run model prediction
-      const predictions = this.model.predict(encodedBoard) as tf.Tensor | tf.Tensor[];
-      
+    const predictions = this.model.predict(encodedBoard) as tf.Tensor | tf.Tensor[];
+    const outputs = Array.isArray(predictions) ? predictions : [predictions];
+
+    try {
       let policyTensor: tf.Tensor;
       let valueTensor: tf.Tensor;
+      const derived: tf.Tensor[] = [];
 
-      // Handle different model output formats
-      if (Array.isArray(predictions)) {
-        // Multi-output model: [policy, value]
-        if (predictions.length < 2) {
-          throw new Error('Expected at least 2 outputs from model (policy and value)');
-        }
-        policyTensor = predictions[0];
-        valueTensor = predictions[1];
+      if (outputs.length > 1) {
+        ({ policyTensor, valueTensor } = this.splitOutputs(outputs));
       } else {
-        // Single output model: assume it contains both policy and value
-        // Split the output tensor (first 4 values = policy, last value = value)
-        const flatOutput = tf.reshape(predictions, [-1]);
+        // Single fused output: first 4 values = policy, 5th = value
+        const flatOutput = tf.reshape(outputs[0], [-1]);
         policyTensor = tf.slice(flatOutput, [0], [4]);
         valueTensor = tf.slice(flatOutput, [4], [1]);
-        flatOutput.dispose();
+        derived.push(flatOutput, policyTensor, valueTensor);
       }
 
       // Extract policy and value data
-      const policyData = await policyTensor.data();
-      const valueData = await valueTensor.data();
-      
-      // Convert to regular arrays
+      const [policyData, valueData] = await Promise.all([
+        policyTensor.data(),
+        valueTensor.data()
+      ]);
+
+      derived.forEach(tensor => tensor.dispose());
+
       const policy = Array.from(policyData);
       const value = valueData[0];
 
-      // Apply move masking - set invalid moves to very low probability
-      const maskedPolicy = policy.map((prob, index) => 
-        validMoves.includes(index) ? prob : -Infinity
+      // The policy head already applies softmax during training, so these are
+      // probabilities, not logits. Mask the illegal moves and renormalize -
+      // running them through softmax a second time would flatten the
+      // distribution and report a confidence near 25% no matter how certain the
+      // network actually is.
+      const maskedPolicy = policy.map((prob, index) =>
+        validMoves.includes(index) ? Math.max(prob, 0) : 0
       );
+      const total = maskedPolicy.reduce((sum, prob) => sum + prob, 0);
 
-      // Apply softmax to get normalized probabilities for valid moves only
-      const maxLogit = Math.max(...maskedPolicy.filter(p => p !== -Infinity));
-      const expValues = maskedPolicy.map(logit => 
-        logit === -Infinity ? 0 : Math.exp(logit - maxLogit)
-      );
-      const sumExp = expValues.reduce((sum, val) => sum + val, 0);
-      const softmaxPolicy = expValues.map(val => val / sumExp);
+      // A degenerate policy (everything masked to zero) still has to yield a
+      // legal move, so fall back to a uniform choice over the valid ones.
+      const normalizedPolicy = total > 0
+        ? maskedPolicy.map(prob => prob / total)
+        : policy.map((_, index) =>
+            validMoves.includes(index) ? 1 / validMoves.length : 0
+          );
 
       // Find the best valid move
       let bestMove = validMoves[0];
-      let bestConfidence = softmaxPolicy[bestMove];
+      let bestConfidence = normalizedPolicy[bestMove];
 
       for (const move of validMoves) {
-        if (softmaxPolicy[move] > bestConfidence) {
+        if (normalizedPolicy[move] > bestConfidence) {
           bestMove = move;
-          bestConfidence = softmaxPolicy[move];
+          bestConfidence = normalizedPolicy[move];
         }
-      }
-
-      // Clean up tensors to prevent memory leaks
-      encodedBoard.dispose();
-      policyTensor.dispose();
-      valueTensor.dispose();
-      
-      if (Array.isArray(predictions)) {
-        predictions.forEach(tensor => tensor.dispose());
-      } else {
-        predictions.dispose();
       }
 
       return {
         move: bestMove,
         confidence: bestConfidence,
         value: value,
-        policy: softmaxPolicy
+        policy: normalizedPolicy
       };
 
     } catch (error) {
       console.error('❌ Error during prediction:', error);
       throw new Error(`Prediction failed: ${error instanceof Error ? error.message : 'Unknown error'}`);
+    } finally {
+      // Clean up tensors to prevent memory leaks, including on the error path
+      encodedBoard.dispose();
+      outputs.forEach(tensor => tensor.dispose());
     }
   }
 

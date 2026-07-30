@@ -6,7 +6,9 @@ import AIControls from './AIControls';
 import AIVisualizer from './AIVisualizer';
 import StatsPanel from './StatsPanel';
 import { GameEngine } from '../lib/game-engine';
-import { aiModel, ModelState } from '../lib/ai/cnn-model';
+import { aiModel, ModelState, type ModelPrediction } from '../lib/ai/cnn-model';
+import { predictHeuristicMove } from '../lib/ai/heuristic';
+import { DIRECTION_NAMES, type Direction } from '../lib/types';
 
 interface GameStats {
   movesPlayed: number;
@@ -18,8 +20,12 @@ interface GameStats {
 interface AIModelStatus {
   state: ModelState;
   error: string | null;
-  lastPrediction: any;
+  lastPrediction: ModelPrediction | null;
 }
+
+const MOVE_NAMES = [0, 1, 2, 3].map(
+  direction => DIRECTION_NAMES[direction as Direction]
+);
 
 export default function Game() {
   const gameEngineRef = useRef<GameEngine | null>(null);
@@ -28,22 +34,27 @@ export default function Game() {
   const [gameOver, setGameOver] = useState(false);
   const [aiEnabled, setAiEnabled] = useState(false);
   const [aiSpeed, setAiSpeed] = useState(500);
+  const [aiThinking, setAiThinking] = useState(false);
   const [stats, setStats] = useState<GameStats>({
     movesPlayed: 0,
     maxTile: 2,
     aiAccuracy: 0,
     totalGames: 0
   });
-  
+
   const [modelStatus, setModelStatus] = useState<AIModelStatus>({
     state: ModelState.UNLOADED,
     error: null,
     lastPrediction: null
   });
 
+  // Running tally behind the "AI accuracy" stat: the share of AI moves the
+  // player it is driving was actually confident about.
+  const confidenceRef = useRef({ total: 0, count: 0 });
+
   const updateGameState = useCallback(() => {
     if (!gameEngineRef.current) return;
-    
+
     const gameState = gameEngineRef.current.getGameState();
     setBoard(gameState.board);
     setScore(gameState.score);
@@ -65,10 +76,10 @@ export default function Game() {
     const loadModel = async () => {
       console.log('🤖 Attempting to load AI model...');
       setModelStatus(prev => ({ ...prev, state: ModelState.LOADING }));
-      
+
       try {
         const result = await aiModel.loadModel();
-        
+
         if (result.success) {
           console.log('✅ AI model loaded successfully:', result.modelInfo);
           setModelStatus({
@@ -78,6 +89,7 @@ export default function Game() {
           });
         } else {
           console.log('❌ Failed to load AI model:', result.error);
+          console.log('↩️  Falling back to the built-in heuristic player.');
           setModelStatus({
             state: ModelState.ERROR,
             error: result.error || 'Unknown error',
@@ -97,38 +109,62 @@ export default function Game() {
     loadModel();
   }, []);
 
-  const resetGame = () => {
+  const resetGame = useCallback(() => {
     if (!gameEngineRef.current) return;
-    
+
     gameEngineRef.current.reset();
+    confidenceRef.current = { total: 0, count: 0 };
     updateGameState();
+    setModelStatus(prev => ({ ...prev, lastPrediction: null }));
     setStats(prev => ({
       ...prev,
       totalGames: prev.totalGames + 1,
-      movesPlayed: 0
+      movesPlayed: 0,
+      aiAccuracy: 0
     }));
-  };
+  }, [updateGameState]);
+
+  /**
+   * Ask whichever player is available for a move.
+   *
+   * The CNN is used once it has loaded; until then (or if no converted model
+   * has been placed in public/model) the heuristic keeps the AI usable.
+   */
+  const predict = useCallback(
+    async (
+      currentBoard: number[][],
+      validMoves: number[]
+    ): Promise<ModelPrediction> => {
+      if (aiModel.isReady()) {
+        return aiModel.predictMove(currentBoard, validMoves);
+      }
+      return predictHeuristicMove(currentBoard, validMoves);
+    },
+    []
+  );
 
   // Test AI prediction with current board
   const testAIPrediction = async () => {
-    if (!gameEngineRef.current || modelStatus.state !== ModelState.LOADED) {
-      console.log('❌ Cannot test AI: Model not loaded or game not ready');
-      return;
-    }
+    if (!gameEngineRef.current) return;
 
     try {
       const gameState = gameEngineRef.current.getGameState();
       const validMoves = gameEngineRef.current.getValidMoves();
-      
+
+      if (validMoves.length === 0) {
+        console.log('❌ Cannot test AI: no valid moves (game over)');
+        return;
+      }
+
       console.log('🧠 Testing AI prediction...');
       console.log('Current board:', gameState.board);
       console.log('Valid moves:', validMoves);
-      
-      const prediction = await aiModel.predictMove(gameState.board, validMoves);
-      
+
+      const prediction = await predict(gameState.board, validMoves);
+
       console.log('🎯 AI Prediction:', {
         move: prediction.move,
-        moveName: ['Up', 'Right', 'Down', 'Left'][prediction.move],
+        moveName: MOVE_NAMES[prediction.move],
         confidence: `${(prediction.confidence * 100).toFixed(1)}%`,
         value: prediction.value.toFixed(3),
         policy: prediction.policy.map(p => `${(p * 100).toFixed(1)}%`)
@@ -150,7 +186,7 @@ export default function Game() {
 
   const makeMove = useCallback((direction: number) => {
     if (!gameEngineRef.current || gameOver) return;
-    
+
     const moved = gameEngineRef.current.move(direction);
     if (moved) {
       updateGameState();
@@ -161,32 +197,110 @@ export default function Game() {
     }
   }, [gameOver, updateGameState]);
 
+  // Drive the game while the AI is enabled: predict a move, play it, wait for
+  // the configured interval, repeat.
+  useEffect(() => {
+    if (!aiEnabled || gameOver) {
+      setAiThinking(false);
+      return;
+    }
+
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const playMove = async () => {
+      const engine = gameEngineRef.current;
+      if (!engine || cancelled) return;
+
+      const validMoves = engine.getValidMoves();
+      if (validMoves.length === 0) {
+        updateGameState();
+        return;
+      }
+
+      setAiThinking(true);
+
+      try {
+        const prediction = await predict(engine.getBoard(), validMoves);
+        if (cancelled) return;
+
+        confidenceRef.current.total += prediction.confidence;
+        confidenceRef.current.count += 1;
+        const { total, count } = confidenceRef.current;
+
+        engine.move(prediction.move);
+        updateGameState();
+
+        setModelStatus(prev => ({ ...prev, lastPrediction: prediction }));
+        setStats(prev => ({
+          ...prev,
+          movesPlayed: prev.movesPlayed + 1,
+          aiAccuracy: (total / count) * 100
+        }));
+      } catch (error) {
+        console.error('❌ AI move failed:', error);
+        if (!cancelled) {
+          setAiEnabled(false);
+          setModelStatus(prev => ({
+            ...prev,
+            error: error instanceof Error ? error.message : 'AI move failed'
+          }));
+        }
+        return;
+      } finally {
+        if (!cancelled) setAiThinking(false);
+      }
+
+      // Schedule the next move only after this one resolved, so a slow
+      // prediction cannot pile up a backlog of queued moves.
+      timer = setTimeout(playMove, aiSpeed);
+    };
+
+    timer = setTimeout(playMove, aiSpeed);
+
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [aiEnabled, gameOver, aiSpeed, predict, updateGameState]);
+
   // Handle keyboard input for manual play
   useEffect(() => {
     const handleKeyPress = (event: KeyboardEvent) => {
       if (aiEnabled) return; // Don't handle keys when AI is playing
-      
+
+      const directions: Record<string, number> = {
+        ArrowUp: 0,
+        ArrowRight: 1,
+        ArrowDown: 2,
+        ArrowLeft: 3
+      };
+
+      const direction = directions[event.key];
+      if (direction === undefined) return;
+
+      // Only swallow the keys the game actually uses, so the page stays
+      // scrollable and other shortcuts keep working.
       event.preventDefault();
-      
-      switch (event.key) {
-        case 'ArrowUp':
-          makeMove(0);
-          break;
-        case 'ArrowRight':
-          makeMove(1);
-          break;
-        case 'ArrowDown':
-          makeMove(2);
-          break;
-        case 'ArrowLeft':
-          makeMove(3);
-          break;
-      }
+      makeMove(direction);
     };
 
     window.addEventListener('keydown', handleKeyPress);
     return () => window.removeEventListener('keydown', handleKeyPress);
-  }, [aiEnabled, gameOver, makeMove]);
+  }, [aiEnabled, makeMove]);
+
+  const usingHeuristic = modelStatus.state !== ModelState.LOADED;
+  const visualizerPrediction = modelStatus.lastPrediction
+    ? {
+        move: modelStatus.lastPrediction.move,
+        confidence: modelStatus.lastPrediction.confidence,
+        value: modelStatus.lastPrediction.value,
+        moveScores: modelStatus.lastPrediction.policy.map((score, index) => ({
+          direction: MOVE_NAMES[index],
+          score
+        }))
+      }
+    : null;
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-gray-900 to-gray-800 text-white p-8">
@@ -194,12 +308,12 @@ export default function Game() {
         <h1 className="text-5xl font-bold text-center mb-8">
           2048 AI - CNN Edition
         </h1>
-        
+
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
           {/* Game Board */}
           <div className="lg:col-span-2">
             <Board board={board} score={score} />
-            
+
             <div className="mt-4 flex gap-4 justify-center flex-wrap">
               <button
                 onClick={resetGame}
@@ -209,21 +323,24 @@ export default function Game() {
               </button>
               <button
                 onClick={() => setAiEnabled(!aiEnabled)}
+                disabled={gameOver}
                 className={`px-6 py-2 rounded-lg transition ${
-                  aiEnabled 
-                    ? 'bg-red-600 hover:bg-red-700' 
-                    : 'bg-green-600 hover:bg-green-700'
+                  gameOver
+                    ? 'bg-gray-600 cursor-not-allowed'
+                    : aiEnabled
+                      ? 'bg-red-600 hover:bg-red-700'
+                      : 'bg-green-600 hover:bg-green-700'
                 }`}
               >
                 {aiEnabled ? 'Stop AI' : 'Start AI'}
               </button>
               <button
                 onClick={testAIPrediction}
-                disabled={modelStatus.state !== ModelState.LOADED}
+                disabled={gameOver}
                 className={`px-6 py-2 rounded-lg transition ${
-                  modelStatus.state === ModelState.LOADED
-                    ? 'bg-purple-600 hover:bg-purple-700'
-                    : 'bg-gray-600 cursor-not-allowed'
+                  gameOver
+                    ? 'bg-gray-600 cursor-not-allowed'
+                    : 'bg-purple-600 hover:bg-purple-700'
                 }`}
               >
                 Test AI Prediction
@@ -242,10 +359,19 @@ export default function Game() {
                 }`}>
                   {modelStatus.state.toUpperCase()}
                 </span>
-                {modelStatus.error && (
-                  <span className="text-xs text-red-300">({modelStatus.error})</span>
+                {usingHeuristic && modelStatus.state !== ModelState.LOADING && (
+                  <span className="text-xs text-gray-300">
+                    (using heuristic player)
+                  </span>
                 )}
               </div>
+              {usingHeuristic && modelStatus.state === ModelState.ERROR && (
+                <p className="mt-2 text-xs text-gray-400">
+                  No trained model found in <code>public/model</code>. Train one with{' '}
+                  <code>training/train_cnn.py</code> and convert it with{' '}
+                  <code>convert_to_tfjs.py --copy-to-frontend</code>.
+                </p>
+              )}
             </div>
 
             {gameOver && (
@@ -258,22 +384,25 @@ export default function Game() {
               </div>
             )}
           </div>
-          
+
           {/* AI Controls and Visualization */}
           <div className="space-y-6">
-            <AIControls 
+            <AIControls
               aiEnabled={aiEnabled}
               aiSpeed={aiSpeed}
               onSpeedChange={setAiSpeed}
               onToggleAI={() => setAiEnabled(!aiEnabled)}
             />
-            
-            <AIVisualizer />
-            
+
+            <AIVisualizer
+              prediction={visualizerPrediction}
+              thinking={aiThinking}
+            />
+
             <StatsPanel stats={stats} />
           </div>
         </div>
       </div>
     </div>
   );
-} 
+}

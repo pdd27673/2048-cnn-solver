@@ -1,16 +1,37 @@
 # 2048 CNN Training Dependencies
 # IMPORTANT: Install these in a virtual environment!
-# 
+#
 # Setup:
 #   python3 -m venv venv
 #   source venv/bin/activate  # On macOS/Linux
 #   pip install --upgrade pip
 #   pip install -r requirements.txt
 #
-# Core ML dependencies - using compatible versions for Python 3.8+
-tensorflow>=2.15.0
-tensorflowjs>=4.0.0
-numpy>=1.24.0
+# Requires Python 3.9-3.12 (tensorflow 2.18 publishes no wheels for 3.13+).
+#
+# ---------------------------------------------------------------------------
+# Why these versions are pinned
+# ---------------------------------------------------------------------------
+# tensorflowjs is the tightest constraint in the stack. It imports
+# tensorflow_decision_forests at module load, which in turn loads protobuf
+# message classes from ydf. Installing the newest of each gives you ydf wheels
+# generated against protobuf 6.x while tensorflow pins protobuf <6, and every
+# `import tensorflowjs` then dies with:
+#
+#   google.protobuf.runtime_version.VersionError: Detected incompatible
+#   Protobuf Gencode/Runtime versions ... gencode 6.31.1 runtime 5.29.6
+#
+# The combination below is verified to import cleanly and to round-trip a model
+# through convert_to_tfjs.py. Bump these together, not individually.
+
+# Core ML dependencies
+tensorflow==2.18.0
+numpy>=1.26,<2.1
+
+# Model conversion to TensorFlow.js (and its transitive pins)
+tensorflowjs==4.22.0
+tensorflow_decision_forests==1.11.0
+ydf==0.9.0
 
 # Data manipulation and visualization
 pandas
@@ -21,6 +42,3 @@ seaborn
 tqdm
 scikit-learn
 psutil  # For memory monitoring and system resource tracking
-
-# Optional: For better performance
-tensorflow-probability>=0.21.0 

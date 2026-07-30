@@ -74,8 +74,8 @@ python train_cnn.py --episodes=5000 --batch-size=128 --memory-size=50000
 
 ### 3. Convert Model for Browser
 ```bash
-# Convert trained model to TensorFlow.js format
-python convert_to_tfjs.py --model="models/2048_cnn_model_final.keras" --output="../frontend/public/model"
+# Convert trained model to TensorFlow.js format and copy it into the frontend
+python convert_to_tfjs.py --model="models/2048_cnn_model_final.keras" --copy-to-frontend
 ```
 
 ### 4. Run the Web Application
@@ -84,6 +84,10 @@ cd ../frontend
 npm run dev
 # Open http://localhost:3000
 ```
+
+> The web app runs without a trained model: if `public/model` is empty it falls
+> back to a built-in heuristic player so the board, AI controls and analysis
+> panel all work. Convert a model to swap the CNN in.
 
 ## 🧠 AI Training Details
 
@@ -143,7 +147,6 @@ npm run dev
 │   ├── requirements.txt   # Python dependencies
 │   └── README.md          # Training documentation
 │
-├── colab.md               # Google Colab training guide
 ├── prd.md                # Product requirements document
 └── README.md             # This file
 ```
@@ -173,7 +176,10 @@ npm run dev
 ### Google Colab Training
 - **Advantages**: Free GPU access, faster training (~1 hour)
 - **Limitations**: Runtime limits, quota restrictions
-- **Guide**: See `colab.md` for detailed setup instructions
+- **Setup**: Runtime → Change runtime type → T4 GPU, then
+  `!pip install -r requirements.txt` and
+  `!python train_cnn.py --colab --episodes=5000`. The `--colab` flag enables
+  progress plots and periodic memory reporting.
 
 ### Cloud Alternatives
 - **Kaggle Notebooks**: 30 hours/week GPU time
@@ -233,7 +239,7 @@ The frontend can be deployed to any platform supporting Next.js:
 | Training Time (1000 episodes) | ~50 minutes | ~12 minutes |
 | Training Time (5000 episodes) | ~4 hours | ~1 hour |
 | Memory Usage | ~500MB peak | ~2GB peak |
-| Model Size | 50MB (.keras) | 15MB (.tfjs) |
+| Model Size | 30MB (.keras) | 10MB (.tfjs), 2.5MB with `--quantize` |
 | Browser Inference | 50-100ms | 50-100ms |
 
 ## 🤝 Contributing
@@ -261,7 +267,7 @@ This project is licensed under the MIT License - see the LICENSE file for detail
 
 - **Issues**: Report bugs via GitHub Issues
 - **Documentation**: See `training/README.md` for detailed training docs
-- **Colab Guide**: Check `colab.md` for cloud training setup
+- **Colab**: See the Google Colab section under "Training Options" above
 
 ---
 

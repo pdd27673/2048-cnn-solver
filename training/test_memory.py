@@ -16,10 +16,14 @@ sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
 try:
     import tensorflow as tf
-    # Set mixed precision policy for consistent testing
-    policy = tf.keras.mixed_precision.Policy('mixed_float16')
-    tf.keras.mixed_precision.set_global_policy(policy)
-    print(f"✅ TensorFlow {tf.__version__} loaded with mixed precision")
+    # Match train_cnn.py: mixed precision only pays off on a GPU, and setting
+    # it here would diverge from the policy the trainer under test builds with.
+    if tf.config.list_physical_devices('GPU'):
+        policy = tf.keras.mixed_precision.Policy('mixed_float16')
+        tf.keras.mixed_precision.set_global_policy(policy)
+        print(f"✅ TensorFlow {tf.__version__} loaded with mixed precision")
+    else:
+        print(f"✅ TensorFlow {tf.__version__} loaded (float32, no GPU)")
 except Exception as e:
     print(f"❌ TensorFlow not available: {e}")
     exit(1)

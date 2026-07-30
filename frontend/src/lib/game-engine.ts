@@ -11,6 +11,81 @@ export interface Position {
   col: number;
 }
 
+export interface MoveResult {
+  board: number[][];
+  scoreGained: number;
+  moved: boolean;
+}
+
+/**
+ * Collapse a single line of tiles towards index 0, merging equal neighbours.
+ *
+ * Every direction reduces to this one operation: rows are fed in as-is for a
+ * left move and reversed for a right move, columns likewise for up and down.
+ */
+function collapseLine(line: number[]): { line: number[]; scoreGained: number } {
+  const tiles = line.filter(value => value !== 0);
+  const merged: number[] = [];
+  let scoreGained = 0;
+
+  for (let i = 0; i < tiles.length; i++) {
+    // A tile that has just been formed by a merge cannot merge again on the
+    // same move, so consume both operands and skip ahead.
+    if (i < tiles.length - 1 && tiles[i] === tiles[i + 1]) {
+      const mergedValue = tiles[i] * 2;
+      merged.push(mergedValue);
+      scoreGained += mergedValue;
+      i++;
+    } else {
+      merged.push(tiles[i]);
+    }
+  }
+
+  while (merged.length < line.length) {
+    merged.push(0);
+  }
+
+  return { line: merged, scoreGained };
+}
+
+/**
+ * Apply a move to a board without touching any game state.
+ *
+ * 0: up, 1: right, 2: down, 3: left
+ */
+export function applyMove(board: number[][], direction: number): MoveResult {
+  const next = board.map(row => [...row]);
+  let scoreGained = 0;
+
+  const horizontal = direction === 1 || direction === 3;
+  const reversed = direction === 1 || direction === 2;
+
+  for (let index = 0; index < 4; index++) {
+    const line = horizontal
+      ? [...next[index]]
+      : [next[0][index], next[1][index], next[2][index], next[3][index]];
+
+    if (reversed) line.reverse();
+
+    const collapsed = collapseLine(line);
+    scoreGained += collapsed.scoreGained;
+
+    const result = reversed ? collapsed.line.reverse() : collapsed.line;
+
+    if (horizontal) {
+      next[index] = result;
+    } else {
+      for (let row = 0; row < 4; row++) {
+        next[row][index] = result[row];
+      }
+    }
+  }
+
+  const moved = next.some((row, i) => row.some((value, j) => value !== board[i][j]));
+
+  return { board: next, scoreGained, moved };
+}
+
 export class GameEngine {
   private board: number[][];
   private score: number;
@@ -41,174 +116,33 @@ export class GameEngine {
     return true;
   }
 
-  private boardsEqual(board1: number[][], board2: number[][]): boolean {
-    for (let i = 0; i < 4; i++) {
-      for (let j = 0; j < 4; j++) {
-        if (board1[i][j] !== board2[i][j]) return false;
-      }
-    }
+  move(direction: number): boolean {
+    // 0: up, 1: right, 2: down, 3: left
+    if (direction < 0 || direction > 3) return false;
+
+    const result = applyMove(this.board, direction);
+    if (!result.moved) return false;
+
+    this.board = result.board;
+    this.score += result.scoreGained;
+    this.moveHistory.push(direction);
+    this.addRandomTile();
     return true;
   }
 
-  move(direction: number): boolean {
-    // 0: up, 1: right, 2: down, 3: left
-    const previousBoard = this.board.map(row => [...row]);
-    const previousScore = this.score;
-
-    switch (direction) {
-      case 0:
-        this.moveUp();
-        break;
-      case 1:
-        this.moveRight();
-        break;
-      case 2:
-        this.moveDown();
-        break;
-      case 3:
-        this.moveLeft();
-        break;
-      default:
-        return false;
-    }
-
-    // Check if board changed
-    const changed = !this.boardsEqual(previousBoard, this.board);
-
-    if (changed) {
-      this.addRandomTile();
-      this.moveHistory.push(direction);
-      return true;
-    }
-
-    this.score = previousScore;
-    return false;
-  }
-
-  private moveLeft(): void {
-    for (let row = 0; row < 4; row++) {
-      // Move tiles
-      const newRow = this.board[row].filter(val => val !== 0);
-
-      // Merge tiles
-      for (let i = 0; i < newRow.length - 1; i++) {
-        if (newRow[i] === newRow[i + 1]) {
-          newRow[i] *= 2;
-          this.score += newRow[i];
-          newRow.splice(i + 1, 1);
-        }
-      }
-
-      // Pad with zeros
-      while (newRow.length < 4) {
-        newRow.push(0);
-      }
-
-      this.board[row] = newRow;
-    }
-  }
-
-  private moveRight(): void {
-    for (let row = 0; row < 4; row++) {
-      // Move tiles
-      const newRow = this.board[row].filter(val => val !== 0);
-
-      // Merge tiles (from right to left)
-      for (let i = newRow.length - 1; i > 0; i--) {
-        if (newRow[i] === newRow[i - 1]) {
-          newRow[i] *= 2;
-          this.score += newRow[i];
-          newRow.splice(i - 1, 1);
-          i--; // Skip next iteration since we removed an element
-        }
-      }
-
-      // Pad with zeros at the beginning
-      while (newRow.length < 4) {
-        newRow.unshift(0);
-      }
-
-      this.board[row] = newRow;
-    }
-  }
-
-  private moveUp(): void {
-    for (let col = 0; col < 4; col++) {
-      // Extract column
-      const column = [];
-      for (let row = 0; row < 4; row++) {
-        column.push(this.board[row][col]);
-      }
-
-      // Move tiles
-      const newColumn = column.filter(val => val !== 0);
-
-      // Merge tiles
-      for (let i = 0; i < newColumn.length - 1; i++) {
-        if (newColumn[i] === newColumn[i + 1]) {
-          newColumn[i] *= 2;
-          this.score += newColumn[i];
-          newColumn.splice(i + 1, 1);
-        }
-      }
-
-      // Pad with zeros
-      while (newColumn.length < 4) {
-        newColumn.push(0);
-      }
-
-      // Put column back
-      for (let row = 0; row < 4; row++) {
-        this.board[row][col] = newColumn[row];
-      }
-    }
-  }
-
-  private moveDown(): void {
-    for (let col = 0; col < 4; col++) {
-      // Extract column
-      const column = [];
-      for (let row = 0; row < 4; row++) {
-        column.push(this.board[row][col]);
-      }
-
-      // Move tiles
-      const newColumn = column.filter(val => val !== 0);
-
-      // Merge tiles (from bottom to top)
-      for (let i = newColumn.length - 1; i > 0; i--) {
-        if (newColumn[i] === newColumn[i - 1]) {
-          newColumn[i] *= 2;
-          this.score += newColumn[i];
-          newColumn.splice(i - 1, 1);
-          i--; // Skip next iteration
-        }
-      }
-
-      // Pad with zeros at the beginning
-      while (newColumn.length < 4) {
-        newColumn.unshift(0);
-      }
-
-      // Put column back
-      for (let row = 0; row < 4; row++) {
-        this.board[row][col] = newColumn[row];
-      }
-    }
-  }
-
+  /**
+   * Directions that would change the board.
+   *
+   * This is a pure query: it simulates each move on a copy rather than playing
+   * it for real, so it never spawns a tile, bumps the score, or appends to the
+   * move history the way a play-and-rollback would.
+   */
   getValidMoves(): number[] {
-    const valid = [];
-    for (let i = 0; i < 4; i++) {
-      const testBoard = this.board.map(row => [...row]);
-      const testScore = this.score;
-
-      if (this.move(i)) {
-        valid.push(i);
+    const valid: number[] = [];
+    for (let direction = 0; direction < 4; direction++) {
+      if (applyMove(this.board, direction).moved) {
+        valid.push(direction);
       }
-
-      this.board = testBoard;
-      this.score = testScore;
     }
     return valid;
   }
@@ -229,6 +163,10 @@ export class GameEngine {
     return this.score;
   }
 
+  getMoveHistory(): number[] {
+    return [...this.moveHistory];
+  }
+
   getGameState(): GameState {
     return {
       board: this.getBoard(),
@@ -245,4 +183,4 @@ export class GameEngine {
     this.addRandomTile();
     this.addRandomTile();
   }
-} 
+}

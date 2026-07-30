@@ -24,18 +24,26 @@ export default function Tile({ value, position }: TileProps) {
     return 'text-lg';
   };
 
+  const className = `
+    w-16 h-16 rounded-lg flex items-center justify-center font-bold
+    ${getTileStyle(value)} ${getFontSize(value)}
+  `;
+
+  // Empty slots are board background, not tiles: animating them makes the grid
+  // flicker every time a tile moves away from a cell.
+  if (value === 0) {
+    return <div className={className} />;
+  }
+
   return (
     <motion.div
-      className={`
-        w-16 h-16 rounded-lg flex items-center justify-center font-bold
-        ${getTileStyle(value)} ${getFontSize(value)}
-      `}
+      className={className}
       initial={{ scale: 0 }}
       animate={{ scale: 1 }}
       transition={{ duration: 0.2 }}
       key={`${position.row}-${position.col}-${value}`}
     >
-      {value > 0 ? value : ''}
+      {value}
     </motion.div>
   );
 } 

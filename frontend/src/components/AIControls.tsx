@@ -47,7 +47,6 @@ export default function AIControls({
             value={aiSpeed}
             onChange={(e) => onSpeedChange(Number(e.target.value))}
             className="w-full h-2 bg-gray-700 rounded-lg appearance-none cursor-pointer"
-            disabled={!aiEnabled}
           />
           <div className="flex justify-between text-xs text-gray-500">
             <span>Fast</span>

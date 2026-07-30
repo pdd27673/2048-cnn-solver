@@ -17,43 +17,52 @@ import argparse
 import shutil
 from pathlib import Path
 
+import numpy as np
 import tensorflow as tf
 import tensorflowjs as tfjs
+
+from model import build_export_model
 
 def convert_model_to_tfjs(model_path, output_dir, quantize=True):
     """
     Convert a trained Keras model to TensorFlow.js format
-    
+
     Args:
-        model_path (str): Path to the trained Keras model (.h5 or SavedModel)
+        model_path (str): Path to the trained Keras model (.keras, .h5 or SavedModel)
         output_dir (str): Output directory for TensorFlow.js model files
         quantize (bool): Whether to quantize the model for smaller size
     """
     try:
         print(f"Loading model from: {model_path}")
-        
+
         # Load the trained Keras model
         model = tf.keras.models.load_model(model_path)
         print(f"Model loaded successfully. Architecture:")
         model.summary()
-        
+
+        # tfjs-layers cannot read Keras 3 topology, so convert a Keras 2 copy of
+        # the same network carrying the trained weights. See build_export_model.
+        print("Rebuilding model for TensorFlow.js export (Keras 2 topology)...")
+        export_model = build_export_model(model)
+        verify_export_model(model, export_model)
+
         # Create output directory if it doesn't exist
         os.makedirs(output_dir, exist_ok=True)
-        
+
         print(f"Converting model to TensorFlow.js format...")
         print(f"Output directory: {output_dir}")
-        
+
         # Convert model with optional quantization
         if quantize:
-            print("Applying quantization for smaller model size...")
+            print("Applying 8-bit quantization for smaller model size...")
             tfjs.converters.save_keras_model(
-                model,
+                export_model,
                 output_dir,
-                quantization_bytes=1  # 8-bit quantization for smaller size
+                quantization_dtype_map={'uint8': '*'}
             )
         else:
-            tfjs.converters.save_keras_model(model, output_dir)
-        
+            tfjs.converters.save_keras_model(export_model, output_dir)
+
         # Validate the conversion
         validate_conversion(output_dir, model)
         
@@ -76,6 +85,32 @@ def convert_model_to_tfjs(model_path, output_dir, quantize=True):
     except Exception as e:
         print(f"❌ Error during model conversion: {str(e)}")
         return False
+
+def verify_export_model(original_model, export_model, num_samples=8, tolerance=1e-5):
+    """
+    Check that the export copy predicts exactly what the trained model predicts.
+
+    Cheap insurance against a silent weight-ordering mismatch: if this passes,
+    the file the browser downloads behaves like the model that was trained.
+    """
+    rng = np.random.default_rng(0)
+    sample = rng.random((num_samples, 4, 4, 16)).astype(np.float32)
+
+    original_value, original_policy = original_model.predict(sample, verbose=0)
+    export_value, export_policy = export_model.predict(sample, verbose=0)
+
+    value_diff = float(np.abs(original_value - export_value).max())
+    policy_diff = float(np.abs(original_policy - export_policy).max())
+
+    if value_diff > tolerance or policy_diff > tolerance:
+        raise ValueError(
+            f"Export model does not match the trained model "
+            f"(max value diff {value_diff:.3g}, max policy diff {policy_diff:.3g})"
+        )
+
+    print(f"✅ Export model matches trained model "
+          f"(max diff: value {value_diff:.3g}, policy {policy_diff:.3g})")
+
 
 def validate_conversion(output_dir, original_model):
     """

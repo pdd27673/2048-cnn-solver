@@ -10,6 +10,7 @@ This module implements the CNNTrainer class that handles:
 
 import numpy as np
 import tensorflow as tf
+from tensorflow import keras
 import random
 import json
 import os
@@ -35,7 +36,7 @@ class CNNTrainer:
         epsilon_decay: float = 0.995,
         epsilon_min: float = 0.01,
         gamma: float = 0.95,
-        model: Optional[Game2048CNN] = None
+        model: Optional[keras.Model] = None
     ):
         """
         Initialize the CNN trainer.
@@ -142,7 +143,7 @@ class CNNTrainer:
         
         # Choose action with highest probability among valid moves
         if np.sum(valid_probs) > 0:
-            return np.argmax(valid_probs)
+            return int(np.argmax(valid_probs))
         else:
             return random.choice(valid_moves)
     
@@ -251,34 +252,35 @@ class CNNTrainer:
         next_states = np.array([exp['next_state'] for exp in batch])
         dones = np.array([exp['done'] for exp in batch])
         
-        # Get current Q-values (value predictions)
-        current_values, current_policies = self.model(states, training=False)
-        current_values = current_values.numpy().flatten()
-        
         # Get next Q-values for non-terminal states
         next_values, _ = self.model(next_states, training=False)
         next_values = next_values.numpy().flatten()
         
         # Calculate target values using temporal difference learning
-        target_values = rewards.copy()
-        for i in range(len(batch)):
-            if not dones[i]:
-                target_values[i] += self.gamma * next_values[i]
-        
+        target_values = rewards.astype(np.float32)
+        target_values = np.where(
+            dones, target_values, target_values + self.gamma * next_values
+        )
+        # The value head emits shape (batch, 1); the targets have to match it.
+        # Left as (batch,) they broadcast against (batch, 1) inside mse and
+        # produce a (batch, batch) matrix of cross terms instead of a per-sample
+        # error.
+        target_values = target_values.reshape(-1, 1)
+
         # Create target policy (one-hot encoded actions)
         target_policies = tf.keras.utils.to_categorical(actions, num_classes=4)
-        
+
         # Train the model
         with tf.GradientTape() as tape:
             # Forward pass
             pred_values, pred_policies = self.model(states, training=True)
-            
+
             # Calculate losses
             value_loss = tf.keras.losses.mse(target_values, pred_values)
             policy_loss = tf.keras.losses.categorical_crossentropy(
                 target_policies, pred_policies
             )
-            
+
             # Combined loss
             total_loss = tf.reduce_mean(value_loss) + tf.reduce_mean(policy_loss)
         
@@ -301,7 +303,7 @@ class CNNTrainer:
         train_interval: int = 5,
         save_interval: int = 100,
         log_interval: int = 10,
-        model_save_path: str = "models/game2048_cnn.h5"
+        model_save_path: str = "models/game2048_cnn.keras"
     ) -> Dict:
         """
         Main training loop.
@@ -320,7 +322,9 @@ class CNNTrainer:
         print(f"Model will be saved to: {model_save_path}")
         
         # Create model directory
-        os.makedirs(os.path.dirname(model_save_path), exist_ok=True)
+        model_dir = os.path.dirname(model_save_path)
+        if model_dir:
+            os.makedirs(model_dir, exist_ok=True)
         
         episode_scores = []
         episode_max_tiles = []
@@ -380,21 +384,32 @@ class CNNTrainer:
         
         return self.training_stats
     
+    @staticmethod
+    def _stats_path_for(filepath: str) -> str:
+        """
+        Derive the training-stats path from a model path.
+
+        Stripping the extension rather than replacing a hard-coded '.h5' keeps
+        the stats file from landing on top of the model itself when the model is
+        saved in any other format (str.replace is a no-op on a '.keras' path,
+        which used to overwrite the freshly saved weights with JSON).
+        """
+        return os.path.splitext(filepath)[0] + '_stats.json'
+
     def save_model(self, filepath: str) -> None:
         """Save the trained model."""
         self.model.save(filepath)
-        
+
         # Also save training stats
-        stats_path = filepath.replace('.h5', '_stats.json')
-        with open(stats_path, 'w') as f:
+        with open(self._stats_path_for(filepath), 'w') as f:
             json.dump(self.training_stats, f, indent=2)
-    
+
     def load_model(self, filepath: str) -> None:
         """Load a trained model."""
         self.model = tf.keras.models.load_model(filepath)
-        
+
         # Try to load training stats
-        stats_path = filepath.replace('.h5', '_stats.json')
+        stats_path = self._stats_path_for(filepath)
         if os.path.exists(stats_path):
             with open(stats_path, 'r') as f:
                 self.training_stats = json.load(f)

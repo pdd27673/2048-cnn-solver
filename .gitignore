@@ -51,4 +51,6 @@ training/nohup.out
 
 # TensorFlow.js model artifacts (until ready for deployment)
 frontend/public/model/
+training/tfjs_model/
+*_tfjs/
 *.tfjs/

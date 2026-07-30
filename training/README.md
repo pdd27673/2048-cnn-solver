@@ -55,17 +55,29 @@ python train_cnn.py --episodes 2000 --batch-size 64 --save-interval 100
 
 ### Convert Model for Web Deployment
 ```bash
-# Convert trained model to TensorFlow.js format
-python convert_to_tfjs.py --model models/game2048_cnn.h5 --quantize --copy-to-frontend
+# Convert trained model to TensorFlow.js format and drop it into the frontend
+python convert_to_tfjs.py --model models/2048_cnn_model_final.keras --copy-to-frontend
+
+# Add --quantize for an 8-bit model (~4x smaller download, slightly less precise)
+python convert_to_tfjs.py --model models/2048_cnn_model_final.keras --quantize --copy-to-frontend
 ```
 
-### Run Tests
-```bash
-# Run all tests
-python -m pytest test_*.py -v
+The converter rebuilds the trained network under `tf_keras` (Keras 2) before
+handing it to the TensorFlow.js converter, because tfjs-layers cannot read
+Keras 3 topology - see `build_export_model` in `model.py`. It verifies the
+rebuilt copy predicts exactly what the trained model predicts before writing
+anything out.
 
-# Run specific test
-python test_trainer.py
+### Run Tests
+
+Each test file is a standalone script (there is no pytest suite):
+
+```bash
+python test_game_engine.py   # Game logic verification
+python test_integration.py   # Engine <-> model compatibility
+python test_trainer.py       # Trainer behaviour
+python test_training.py      # Training pipeline validation
+python test_memory.py        # Memory leak detection
 ```
 
 ## Files
@@ -133,4 +145,11 @@ python -c "import tensorflow as tf; print('GPUs:', tf.config.list_physical_devic
 
 ## For Google Colab
 
-If you prefer using Google Colab for GPU training, see the detailed setup guide in `../colab.md`. 
+If you prefer using Google Colab for GPU training:
+
+1. Runtime → Change runtime type → T4 GPU
+2. `!pip install -r requirements.txt`
+3. `!python train_cnn.py --colab --episodes=5000`
+
+The `--colab` flag turns on progress plots and periodic memory reporting.
+Mixed precision is enabled automatically when a GPU is present. 

@@ -15,19 +15,24 @@ sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 try:
     import tensorflow as tf
     print(f"✅ TensorFlow {tf.__version__} loaded")
-    
-    # Enable mixed precision
-    policy = tf.keras.mixed_precision.Policy('mixed_float16')
-    tf.keras.mixed_precision.set_global_policy(policy)
-    print(f"✅ Mixed precision policy: {policy.name}")
-    
+
     # Check GPU
     gpus = tf.config.list_physical_devices('GPU')
     if gpus:
         print(f"✅ GPU detected: {gpus[0].name}")
     else:
         print("ℹ️  No GPU - using CPU")
-        
+
+    # Enable mixed precision, matching train_cnn.py: GPU only, since float16
+    # buys nothing on CPU.
+    if gpus:
+        policy = tf.keras.mixed_precision.Policy('mixed_float16')
+        tf.keras.mixed_precision.set_global_policy(policy)
+        print(f"✅ Mixed precision policy: {policy.name}")
+    else:
+        print("ℹ️  Mixed precision disabled (no GPU) - using float32")
+
+
 except Exception as e:
     print(f"❌ TensorFlow setup failed: {e}")
     exit(1)
@@ -182,7 +187,7 @@ def test_model_prediction():
         print(f"✅ Model prediction successful!")
         print(f"   Value shape: {value.shape}")
         print(f"   Policy shape: {policy.shape}")
-        print(f"   Value: {float(value[0]):.4f}")
+        print(f"   Value: {float(value[0][0]):.4f}")
         print(f"   Policy: {[f'{float(p):.3f}' for p in policy[0]]}")
         return True
         

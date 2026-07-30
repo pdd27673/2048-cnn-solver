@@ -47,21 +47,29 @@ try:
             print(f"⚠️  GPU setup error: {e}")
     else:
         print("ℹ️  No GPU detected - using CPU")
-    
-    # Enable mixed precision for T4 (improves performance)
-    policy = tf.keras.mixed_precision.Policy('mixed_float16')
-    tf.keras.mixed_precision.set_global_policy(policy)
-    print(f"✅ Mixed precision policy: {policy.name}")
-    
+
+    # Enable mixed precision for T4 (improves performance).
+    # Only on a GPU: float16 has no tensor cores to exploit on CPU, so it buys
+    # nothing there while still costing the numerical headroom.
+    MIXED_PRECISION = bool(gpus)
+    if MIXED_PRECISION:
+        policy = tf.keras.mixed_precision.Policy('mixed_float16')
+        tf.keras.mixed_precision.set_global_policy(policy)
+        print(f"✅ Mixed precision policy: {policy.name}")
+    else:
+        print("ℹ️  Mixed precision disabled (no GPU) - using float32")
+
     TF_AVAILABLE = True
     print("✅ TensorFlow initialization complete - neural network training enabled")
     
 except ImportError as e:
     TF_AVAILABLE = False
+    MIXED_PRECISION = False
     print(f"❌ TensorFlow import failed: {e}")
     print("❌ Running in limited mode - only random moves will be used")
 except Exception as e:
     TF_AVAILABLE = False
+    MIXED_PRECISION = False
     print(f"❌ TensorFlow setup failed: {e}")
     print("❌ Running in limited mode - only random moves will be used")
 
@@ -166,8 +174,12 @@ class CNNTrainer:
             if model is None:
                 from model import create_model
                 self.model = create_model()
+                optimizer = tf.keras.optimizers.Adam(learning_rate=lr)
+                if MIXED_PRECISION:
+                    # float16 gradients underflow to zero without loss scaling.
+                    optimizer = tf.keras.mixed_precision.LossScaleOptimizer(optimizer)
                 self.model.compile(
-                    optimizer=tf.keras.optimizers.Adam(learning_rate=lr),
+                    optimizer=optimizer,
                     loss=['mse', 'sparse_categorical_crossentropy'],
                     loss_weights=[1.0, 1.0]
                 )
@@ -198,7 +210,11 @@ class CNNTrainer:
                     # Ensure all tensors are same dtype for mixed precision
                     rewards = tf.cast(rewards, current_values.dtype)
                     gamma_tensor = tf.cast(self.gamma, current_values.dtype)
-                    next_values_squeezed = tf.cast(tf.squeeze(next_values), current_values.dtype)
+                    # Squeeze only the value-head axis: a plain squeeze() would
+                    # also drop the batch axis on a batch of one.
+                    next_values_squeezed = tf.cast(
+                        tf.squeeze(next_values, axis=-1), current_values.dtype
+                    )
                     
                     # Calculate target values using temporal difference learning
                     target_values = tf.where(
@@ -215,13 +231,20 @@ class CNNTrainer:
                         actions, current_policies, from_logits=False
                     ))
                     
-                    # Combined loss (mixed precision handled automatically by global policy)
+                    # Combined loss
                     total_loss = value_loss + policy_loss
-                
+
+                    # Scale the loss before differentiating so small float16
+                    # gradients survive the backward pass.
+                    scaled_loss = (
+                        self.model.optimizer.scale_loss(total_loss)
+                        if MIXED_PRECISION else total_loss
+                    )
+
                 # Calculate and apply gradients
-                gradients = tape.gradient(total_loss, self.model.trainable_variables)
+                gradients = tape.gradient(scaled_loss, self.model.trainable_variables)
                 self.model.optimizer.apply_gradients(zip(gradients, self.model.trainable_variables))
-                
+
                 return total_loss
             
             self._train_step_func = train_step_func
@@ -476,10 +499,14 @@ class CNNTrainer:
             if save_tfjs and TFJS_AVAILABLE:
                 try:
                     tfjs_dir = f"{filepath}_tfjs"
+                    # Export through the Keras 2 copy - tfjs-layers cannot read
+                    # Keras 3 topology. See model.build_export_model.
+                    from model import build_export_model
                     tfjs.converters.save_keras_model(
-                        self.model, 
+                        build_export_model(self.model),
                         tfjs_dir,
-                        quantization_bytes=2  # Quantize to reduce size
+                        # float16 for every weight, halving the download
+                        quantization_dtype_map={'float16': '*'}
                     )
                     print(f"Model saved to {filepath}.keras, {tfjs_dir}/, and metadata")
                 except Exception as e:
